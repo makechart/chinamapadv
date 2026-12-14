@@ -12,8 +12,13 @@
 //  - 直轄市: 地級就是整個市 ( 代碼 <省>00 )
 //  - 省直轄的縣級單位 ( 仙桃、石河子等 ): 地級就是它自己 ( 代碼同縣, 6 碼 )
 //  - 不設區的地級市 ( 東莞、中山、嘉峪關、儋州 ): 縣級就是它自己 ( 代碼 <地級>00 )
-// OSM 中國的行政界含海域, 用 OSM 的陸地 ( tool/fetch.js ) 裁掉. 立場 ( 港澳、三沙 ) 見 EXTRA:
-// 不在全國圖與各省圖裡, 港澳另有各自的檔 ( province/81.json, 82.json ).
+// OSM 中國的行政界含海域, 用 OSM 的陸地 ( tool/fetch.js ) 裁掉. 三沙 ( 南海諸島 ) 見 EXCLUDE.
+// 選用的地區 ( 圖表的 region 設定, 預設不畫 ), properties.extra 標明:
+//  - hkmo: 港澳. 全國圖裡的省 ( 地級是整個特區, 同直轄市 ); 另有各自的檔 ( province/81.json, 82.json )
+//  - taiwan: 台灣 ( 台澎金馬與東沙、太平島 ). 形狀用 pdmaptw ( 內政部 ), 英文名取自 OSM. 全國圖裡的省, 地級是縣市;
+//    另有 province/71.json ( 縣市 / 鄉鎮 )
+//  - diaoyu: 釣魚台列嶼 ( pdmaptw 的頭城鎮含它, 拆出來 ). 自成一塊, properties.attach 是開啟時併進的單位
+//    ( 全國圖: 台灣 / 宜蘭縣; 台灣圖: 宜蘭縣 / 頭城鎮 )
 const fs = require('fs');
 const path = require('path');
 const osmtogeojson = require('osmtogeojson');
@@ -23,6 +28,7 @@ const { mergeArcs, quantize, feature } = require('topojson-client');
 const { presimplify, simplify, filter, filterAttachedWeight } = require('topojson-simplify');
 const pca = require('china-division/dist/pca-code.json');
 const hkmo = (({ 台湾省, ...r }) => r)(require('china-division/dist/HK-MO-TW.json'));
+const OpenCC = require('opencc-js');
 const fetch = require('./fetch');
 
 const out = path.join(__dirname, '..', 'src', 'map');
@@ -34,6 +40,8 @@ const SAR = { 'CN-HK': { code: '81', name: '香港特别行政区', hant: '香�
 // 不放進全國與各省圖的地級: 三沙 ( 南海諸島 )
 const EXCLUDE = ['4603'];
 const R = 6371.0088;
+const TW = { code: '71', iso: 'CN-TW', name: '台湾', hant: '臺灣', en: 'Taiwan', alias: ['台湾省', '台湾地区'] };
+const DIAOYU = { name: '钓鱼台列屿', hant: '釣魚臺列嶼', en: 'Diaoyutai Islands' };
 
 // 民族自治地方的簡稱: 去掉「<民族>族...自治州」, 其餘去掉省、市、縣等字尾
 const ETHNIC = '汉|蒙古|回|藏|维吾尔|苗|彝|壮|布依|朝鲜|满|侗|瑶|白|土家|哈尼|哈萨克|傣|黎|傈僳|佤|畲|高山|拉祜|水|东乡|纳西|景颇|柯尔克孜|土|达斡尔|仫佬|羌|布朗|撒拉|毛南|仡佬|锡伯|阿昌|普米|塔吉克|怒|乌孜别克|俄罗斯|鄂温克|德昂|保安|裕固|京|塔塔尔|独龙|鄂伦春|赫哲|门巴|珞巴|基诺';
@@ -161,10 +169,13 @@ const build = ({ features, lower, upper, group, upperProps, file }) => {
   topo = filter(topo, filterAttachedWeight(topo, MIN_AREA * 4));
   topo = quantize(topo, QUANT);
   const geoms = topo.objects[lower].geometries;
-  const lost = geoms.filter((g) => !g.type || !g.arcs || !g.arcs.length).map((g) => `${g.properties.code} ${g.properties.name}`);
+  // 簡化後消失的單位: 選用的 ( 全國圖上的釣魚台 ) 拿掉, 其他的不行
+  const gone = (g) => !g.type || !g.arcs || !g.arcs.length;
+  const lost = geoms.filter((g) => gone(g) && !g.properties.extra).map((g) => `${g.properties.code} ${g.properties.name}`);
   if (lost.length) throw new Error(`${file}: lost in simplification: ${lost.join(', ')}`);
+  topo.objects[lower].geometries = geoms.filter((g) => !gone(g));
   const by = {};
-  for (const g of geoms) (by[group(g.properties)] = by[group(g.properties)] || []).push(g);
+  for (const g of topo.objects[lower].geometries) (by[group(g.properties)] = by[group(g.properties)] || []).push(g);
   topo.objects[upper] = {
     type: 'GeometryCollection',
     geometries: Object.entries(by).map(([code, gs]) => ({ ...mergeArcs(topo, gs), properties: upperProps(code, gs.map((g) => g.properties)) }))
@@ -182,6 +193,47 @@ const dissolve = (features, group, props) => {
   return Object.entries(by).map(([code, gs]) => ({
     type: 'Feature', properties: props(code, gs.map((g) => g.properties)), geometry: feature(topo, mergeArcs(topo, gs)).geometry
   }));
+};
+
+// 台灣: pdmaptw 的鄉鎮 ( 經緯度 ), 縣市由鄉鎮合成. 名稱: 繁體用 pdmaptw 的, 簡體由 OpenCC 轉, 英文取自 OSM
+// ( 縣市比對名稱; 鄉鎮 ( OSM 的 admin_level 7 或 8 ) 比對名稱, 同名的取中心點最近的 ). 頭城鎮在東經 123 度以東的部分是釣魚台列嶼, 拆出來
+const taiwan = (src, d3) => {
+  const dir = path.dirname(require.resolve('pdmaptw/package.json'));
+  const topo = JSON.parse(fs.readFileSync(path.join(dir, 'town.topo.json')));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'town.meta.json')));
+  const hans = OpenCC.Converter({ from: 'tw', to: 'cn' });
+  const osm = JSON.parse(fs.readFileSync(path.join(src.osm, 'TW-names.json'))).elements.map((e) => e.tags && { ...e.tags, pt: e.center && [e.center.lon, e.center.lat] }).filter(Boolean);
+  const same = (t, hant) => [t.name, t['name:zh-Hant'], t['name:zh-TW'], t.alt_name].some((n) => n && n.replace(/台/g, '臺') === hant.replace(/台/g, '臺'));
+  const garea = (g) => Math.round(d3.geoArea(g) * R * R);
+  const counties = feature(topo, topo.objects.county).features.map((f) => {
+    const geom = rewind(f.geometry);
+    const hant = meta.name[f.properties.c];
+    const o = osm.find((t) => t.admin_level === '4' && same(t, hant)) || {};
+    const name = hans(hant);
+    const short = name.replace(/[县市]$/, '');
+    return { code: f.properties.code, hant, name, en: (o['name:en'] || '').replace(/ (County|City)$/, ''), short, prov: TW.code, geom, bbox: bbox(geom) };
+  });
+  const towns = [];
+  let diaoyu = null;
+  for (const f of feature(topo, topo.objects.pdmaptw).features) {
+    const p = f.properties;
+    const c = counties.find((c) => c.code === p.code.slice(0, 5));
+    const hant = meta.name[p.t];
+    let geom = rewind(f.geometry);
+    if (c.hant === '宜蘭縣' && hant === '頭城鎮') {
+      const ps = polysOf(geom);
+      const east = ps.filter((q) => q[0][0][0] > 123);
+      geom = { type: 'MultiPolygon', coordinates: ps.filter((q) => !east.includes(q)) };
+      diaoyu = { geom: { type: 'MultiPolygon', coordinates: east }, county: c.code, town: p.code };
+    }
+    const pt = innerPoint(geom);
+    const near = (t) => (t.pt ? Math.hypot(t.pt[0] - pt[0], t.pt[1] - pt[1]) : Infinity);
+    const o = osm.filter((t) => ['7', '8'].includes(t.admin_level) && same(t, hant)).sort((a, b) => near(a) - near(b))[0] || {};
+    towns.push({ code: p.code, hant, name: hans(hant), en: o['name:en'] || '', pref: c.code, prov: TW.code, geom, area: garea(geom) });
+  }
+  if (!diaoyu || !polysOf(diaoyu.geom).length) throw new Error('taiwan: 釣魚台列嶼 not found in 頭城鎮');
+  diaoyu.area = garea(diaoyu.geom);
+  return { counties, towns, diaoyu };
 };
 
 const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
@@ -328,19 +380,34 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
     code: p.code, iso: p.iso, name: p.name, hant: p.hant || p.name, en: p.en, ...(shortName(p.name) !== p.name ? { short: shortName(p.name) } : {})
   }]));
 
+  // 台灣 ( 選用, 見檔頭 ). 簡繁對照也加進它的名稱
+  const tw = taiwan(src, d3);
+  for (const u of [TW, DIAOYU, ...tw.counties, ...tw.towns]) pair(u.name, u.hant);
+  const twCounty = Object.fromEntries(tw.counties.map(({ geom, bbox, ...c }) => [c.code, { ...c, area: sum(tw.towns.filter((t) => t.pref === c.code), 'area') }]));
+  const twProps = ({ geom, ...u }) => u;
+  const dyProps = (level, attach) => ({ code: level === 'upper' ? 'diaoyu' : 'diaoyu.v', ...DIAOYU, extra: 'diaoyu', attach, area: tw.diaoyu.area });
+
   const sizes = {};
-  // 全國 ( 不含港澳 ): 地級由縣合成, 再投影、簡化, 省由地級合成
+  // 全國: 地級由縣合成, 再投影、簡化, 省由地級合成. 港澳、台灣、釣魚台是選用的 ( extra )
   const albers = d3.geoConicEqualArea().rotate([-105, 0]).center([0, 35]).parallels([25, 47]).scale(1000).translate([0, 0]);
-  const main = keep.filter((u) => !provs.find((p) => p.code === u.prov).sar);
+  const isSar = (code) => provs.find((p) => p.code === code).sar;
   const prefFeatures = dissolve(
-    main.map((u) => ({ type: 'Feature', properties: props(u), geometry: u.land })),
+    keep.map((u) => ({ type: 'Feature', properties: props(u), geometry: u.land })),
     (p) => p.pref,
-    (code, ps) => ({ ...prefInfo[code], area: sum(ps, 'area') })
+    (code, ps) => ({ ...prefInfo[code], area: sum(ps, 'area'), ...(isSar(ps[0].prov) ? { extra: 'hkmo' } : {}) })
   );
+  const twFeatures = dissolve(
+    tw.towns.map((u) => ({ type: 'Feature', properties: twProps(u), geometry: u.geom })),
+    (p) => p.pref,
+    (code) => ({ ...twCounty[code], extra: 'taiwan' })
+  );
+  const dyFeature = { type: 'Feature', properties: { ...dyProps('lower', tw.diaoyu.county), prov: 'diaoyu' }, geometry: tw.diaoyu.geom };
   sizes.nation = build({
-    features: prefFeatures.map((f) => ({ ...f, geometry: projectGeom(f.geometry, albers) })),
+    features: [...prefFeatures, ...twFeatures, dyFeature].map((f) => ({ ...f, geometry: projectGeom(f.geometry, albers) })),
     lower: 'prefecture', upper: 'province', group: (p) => p.prov,
-    upperProps: (code, ps) => ({ ...provInfo[code], area: sum(ps, 'area') }),
+    upperProps: (code, ps) => code === TW.code ? { ...TW, extra: 'taiwan', area: sum(ps, 'area') }
+      : code === 'diaoyu' ? dyProps('upper', TW.code)
+      : { ...provInfo[code], area: sum(ps, 'area'), ...(isSar(code) ? { extra: 'hkmo' } : {}) },
     file: path.join(out, 'nation.json')
   });
 
@@ -360,9 +427,23 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
     });
     index.push({ ...provInfo[p.code], ...(MUNICIPALITIES.includes(p.code) ? { municipality: true } : {}), ...(p.sar ? { sar: true } : {}) });
   }
+  // 台灣: 縣市 / 鄉鎮, 頭城鎮拆出的釣魚台自成一塊
+  const twProj = d3.geoConicEqualArea().rotate([-121, 0]).center([0, 23.7]).parallels([22.5, 25]).scale(1000).translate([0, 0]);
+  sizes[TW.code] = build({
+    features: [
+      ...tw.towns.map((u) => ({ type: 'Feature', properties: twProps(u), geometry: u.geom })),
+      { type: 'Feature', properties: { ...dyProps('lower', tw.diaoyu.town), pref: 'diaoyu', prov: TW.code }, geometry: tw.diaoyu.geom }
+    ].map((f) => ({ ...f, geometry: projectGeom(f.geometry, twProj) })),
+    lower: 'county', upper: 'prefecture', group: (q) => q.pref,
+    upperProps: (code) => code === 'diaoyu' ? dyProps('upper', tw.diaoyu.county) : twCounty[code],
+    file: path.join(out, 'province', `${TW.code}.json`)
+  });
+  // reach: 地圖範圍只框離主體 0.6 倍對角線內的島 ( 金馬、澎湖, 不含東沙、太平島; 圖表的 mod )
+  index.push({ ...TW, extra: 'taiwan', reach: 0.6 });
   index.sort((a, b) => a.code.localeCompare(b.code));
   fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify({
-    source: '© OpenStreetMap contributors ( ODbL ), Natural Earth',
+    source: '© OpenStreetMap contributors',
+    taiwan: '內政部國土測繪中心',
     date: new Date().toISOString().slice(0, 10),
     provinces: index,
     t2s: Object.entries(t2s).map(([t, s]) => t + s).join('')

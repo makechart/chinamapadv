@@ -10,14 +10,14 @@ load = ->
   if x.status != 200 => throw new Error("範例資料載入失敗: #{x.status}")
   nation := JSON.parse x.responseText
 
-# prov: 省名 ( 繁體, 只取該省的區縣 ), single: 直轄市 / 港澳 ( 只有區縣一層 ), fn: 改資料
+# prov: 省名 ( 繁體, 只取該省的地級與區縣 ), single: 直轄市 / 港澳 ( 只有區縣一層 ), fn: 改資料
 sample = (prov, {single, fn} = {}) -> ->
   {head, units, rows} = load!
   if !prov =>
     rows = rows.filter((r) -> !r.2).map (r) -> [r.0, r.1] ++ r.slice 3
     head = [head.0, head.1] ++ head.slice 3
   else
-    rows = rows.filter (r) -> r.2 and r.0 == prov
+    rows = rows.filter (r) -> r.0 == prov and r.1 and (r.2 or !single)
     n = if single => 2 else 1
     rows = rows.map (r) -> r.slice n
     head = head.slice n
@@ -25,8 +25,8 @@ sample = (prov, {single, fn} = {}) -> ->
     raw: rows.map (r) -> Object.fromEntries head.map (h, i) -> [h, r[i]]
     binding: {
       town: {key: head.0}
-      value: {key: \面積, unit: units.面積}
-      size: {key: \面積, unit: units.面積}
+      value: {key: \指數}
+      size: {key: \指數}
       cat: {key: \類型}
     } <<< (if single => {} else {village: {key: head.1}})
   if fn => fn d
@@ -85,6 +85,7 @@ mctest.suite do
     BJ: sample \北京市, {single: true}
     CQ: sample \重慶市, {single: true}
     HK: sample \香港特別行政區, {single: true}
+    TW: sample \臺灣
   cases:
     # ---- 全國 ( 預設 level: nation ): 省 > 地級
     * name: "nation", data: \nation
@@ -112,6 +113,23 @@ mctest.suite do
         {town: {key: \p}, village: {key: \c}, value: {key: \v}}
         {"4401": 1, "4403": 2, "2224": 3, "5226": 4, "429004": 5}
 
+    * name: "nation:no-attribution", config: {attribution: false}, data: \nation
+    # ---- 選用的地區 ( region ): 港澳、台灣、釣魚台
+    * name: "nation:taiwan", config: {region: {taiwan: true}}, data: \nation, steps: [matched(390)]
+    * name: "nation:hkmo-taiwan", config: {region: {hkmo: true, taiwan: true, diaoyu: true}, village: {mode: \all}}, data: \nation
+    * name: "nation:taiwan-click", config: {region: {taiwan: true}}, data: \nation, steps: [click('71')]
+    # 沒開的地區對不到資料
+    * name: "nation:taiwan-off"
+      steps: match-is do
+        [{p: \台湾省, c: \台北市, v: 1}, {p: \香港, c: '', v: 2}, {p: \广东, c: \广州, v: 3}]
+        {town: {key: \p}, village: {key: \c}, value: {key: \v}}
+        {"4401": 3}
+    * name: "nation:taiwan-names", config: {region: {taiwan: true, hkmo: true}}
+      steps: match-is do
+        [{p: \台湾省, c: \台北市, v: 1}, {p: \臺灣, c: \高雄, v: 2}, {p: \Taiwan, c: \Kinmen, v: 3}, {p: \香港, c: '', v: 4}]
+        {town: {key: \p}, village: {key: \c}, value: {key: \v}}
+        {"63000": 1, "64000": 2, "09020": 3, "81": 4}
+
     # ---- 單一省: 地級 > 區縣
     * name: "province:GD", block: {level: 'province/廣東'}, data: \GD, steps: [matched(120)]
     * name: "province:GD-all", block: {level: 'province/44'}, config: {village: {mode: \all}}, data: \GD
@@ -125,6 +143,10 @@ mctest.suite do
     * name: "province:BJ", block: {level: 'province/北京'}, data: \BJ, steps: [matched(16)]
     * name: "province:CQ", block: {level: 'province/50'}, config: {mode: \cartogram}, data: \CQ
     * name: "province:HK", block: {level: 'province/HK'}, data: \HK
+    # 台灣: 縣市 > 鄉鎮
+    * name: "province:TW", block: {level: 'province/台灣'}, data: \TW, steps: [matched(380)]
+    * name: "province:TW-diaoyu", block: {level: 'province/71'}, config: {region: {diaoyu: true}}, data: \TW
+    * name: "province:TW-yilan-diaoyu", block: {level: 'province/TW/宜蘭縣'}, config: {region: {diaoyu: true}, village: {mode: \all}}, data: \TW
     # 樣式: 全國與單一省各一份
     * name: "style:default", data: \nation, steps: [style('default')]
     * name: "style:classes", data: \nation, steps: [style('classes')]

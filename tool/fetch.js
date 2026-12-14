@@ -4,6 +4,7 @@
 //   node tool/fetch.js
 //
 //  - .cache/osm/<ISO>.json   OpenStreetMap 各省 ( 含港澳 ) 的行政區 ( admin_level 4 / 5 / 6 ), Overpass 的 JSON
+//  - .cache/osm/TW-names.json 台灣的縣市、鄉鎮 ( admin_level 4 / 7 / 8, 形狀用 pdmaptw ) 的名稱與中心點, 只用來取英文名
 //  - .cache/land/china.*      OSM 的陸地 ( osmdata.openstreetmap.de 的 simplified land polygons, ODbL ), 只留中國一帶、轉成經緯度.
 //                             OSM 中國的行政界含海域, 用它裁掉. Natural Earth 1:10m 少了很多小島 ( 長海縣只剩 2% )
 //
@@ -26,12 +27,17 @@ const PROVINCES = [
 const EXTRA = ['CN-HK', 'CN-MO'];
 // 依實際控制從中國扣掉的地區: 阿魯納恰爾邦 ( 藏南 ). OSM 的西藏自治區範圍含這裡, 印度的行政區也會被抓進來
 const CUT = ['IN-AR'];
+// 台灣 ( 形狀用 pdmaptw ): 只抓縣市、鄉鎮的名稱 ( 英文名 ) 與中心點
+const NAMES = ['TW-names'];
 const LAND = 'https://osmdata.openstreetmap.de/download/simplified-land-polygons-complete-3857.zip';
 const BBOX = '73,15,136,54';
 
 const sleep = (s) => new Promise((res) => setTimeout(res, s * 1000));
 
-const query = (iso) => CUT.includes(iso) ? `[out:json][timeout:900];
+const query = (iso) => NAMES.includes(iso) ? `[out:json][timeout:900];
+area["ISO3166-1"="${iso.split('-')[0]}"]->.a;
+(relation(area.a)["boundary"="administrative"]["admin_level"~"^(4|7|8)$"];);
+out tags center;` : CUT.includes(iso) ? `[out:json][timeout:900];
 relation["ISO3166-2"="${iso}"]["boundary"="administrative"];
 out body; >; out skel qt;` : `[out:json][timeout:900];
 area["ISO3166-2"="${iso}"]->.a;
@@ -64,7 +70,7 @@ const run = async (isos = [...PROVINCES, ...EXTRA, ...CUT]) => {
   const osm = path.join(cache, 'osm');
   fs.mkdirSync(osm, { recursive: true });
   let first = true;
-  for (const iso of [...new Set([...isos, ...CUT])]) {
+  for (const iso of [...new Set([...isos, ...CUT, ...NAMES])]) {
     const out = path.join(osm, `${iso}.json`);
     if (fs.existsSync(out)) continue;
     if (!first) await sleep(PAUSE);
@@ -88,7 +94,7 @@ const run = async (isos = [...PROVINCES, ...EXTRA, ...CUT]) => {
     const src = path.join(dir, 'simplified-land-polygons-complete-3857', 'simplified_land_polygons.shp');
     execFileSync(path.join(__dirname, '..', 'node_modules', '.bin', 'mapshaper'), ['-i', src, '-proj', 'wgs84', '-clip', `bbox=${BBOX}`, '-o', shp]);
   }
-  return { osm, land: shp, provinces: PROVINCES.filter((p) => isos.includes(p)), extra: EXTRA.filter((p) => isos.includes(p)), cut: CUT };
+  return { osm, land: shp, provinces: PROVINCES.filter((p) => isos.includes(p)), extra: EXTRA.filter((p) => isos.includes(p)), cut: CUT, names: NAMES };
 };
 
 module.exports = run;

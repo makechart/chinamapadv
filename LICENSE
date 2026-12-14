@@ -24,3 +24,7 @@ SOFTWARE.
 
 The map data ( src/map/, dist/map/ ) is derived from OpenStreetMap and is licensed under the
 Open Database License ( ODbL ) 1.0: © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+
+The Taiwan map data ( province/71.json, and Taiwan in nation.json ) is derived from 內政部國土測繪中心
+releases ( via pdmaptw ) under 政府資料開放授權條款第 1 版 ( Open Government Data License, version 1.0 ),
+which requires attribution.
