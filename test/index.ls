@@ -86,6 +86,7 @@ mctest.suite do
     CQ: sample \重慶市, {single: true}
     HK: sample \香港特別行政區, {single: true}
     TW: sample \臺灣
+    XZ: sample \西藏自治區
   cases:
     # ---- 全國 ( 預設 level: nation ): 省 > 地級
     * name: "nation", data: \nation
@@ -117,6 +118,7 @@ mctest.suite do
     # ---- 選用的地區 ( region ): 港澳、台灣、釣魚台
     * name: "nation:taiwan", config: {region: {taiwan: true}}, data: \nation, steps: [matched(390)]
     * name: "nation:hkmo-taiwan", config: {region: {hkmo: true, taiwan: true, diaoyu: true}, village: {mode: \all}}, data: \nation
+    * name: "nation:zangnan", config: {region: {zangnan: true}}, data: \nation
     * name: "nation:taiwan-click", config: {region: {taiwan: true}}, data: \nation, steps: [click('71')]
     # 沒開的地區對不到資料
     * name: "nation:taiwan-off"
@@ -143,6 +145,7 @@ mctest.suite do
     * name: "province:BJ", block: {level: 'province/北京'}, data: \BJ, steps: [matched(16)]
     * name: "province:CQ", block: {level: 'province/50'}, config: {mode: \cartogram}, data: \CQ
     * name: "province:HK", block: {level: 'province/HK'}, data: \HK
+    * name: "province:XZ-zangnan", block: {level: 'province/西藏'}, config: {region: {zangnan: true}, village: {mode: \all}}, data: \XZ
     # 台灣: 縣市 > 鄉鎮
     * name: "province:TW", block: {level: 'province/台灣'}, data: \TW, steps: [matched(380)]
     * name: "province:TW-diaoyu", block: {level: 'province/71'}, config: {region: {diaoyu: true}}, data: \TW

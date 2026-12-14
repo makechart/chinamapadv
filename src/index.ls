@@ -303,7 +303,7 @@ find-province = (index, k) ->
 #  - nation ( 預設 ): 省 > 地級, map/nation.json. 不含港澳
 #  - province/<省>: 地級 > 縣級, map/province/<代碼>.json. 直轄市與港澳只有一層 ( 區 )
 #  - province/<省>/<地級>: 只有這個地級與它的縣級
-# 選用的地區 ( 港澳、台灣、釣魚台, 見 tool/map.js ) 帶 extra; 釣魚台另帶 attach ( 開啟時併進的單位 ), 由 mod 處理.
+# 選用的地區 ( 港澳、台灣、釣魚台、藏南, 見 tool/map.js ) 帶 extra; 釣魚台、藏南另帶 attach ( 開啟時併進的單位 ), 由 mod 處理.
 # 外框 ( 決定地圖範圍 ) 只含非選用的
 # 回傳 towns / villages ( {code, level, town, village, names, vnames, polys, tcode} ), 上層合併成的外框,
 # 與資料的名稱 / 代碼 -> 單位的 upper(s) / lower(上層, s). town / village 是顯示的名稱, 依 label.script 換 ( set-script )
@@ -336,8 +336,8 @@ load-geo = ({manager, cls, topojson, level}) ->
   if only and !single =>
     t = find-name(name-index(towns.filter -> !it.extra), only) or code-of(tby, only)
     if !t => return Promise.reject new Error("[chinamapadv] unknown prefecture in level: #level")
-    # 併進這個地級的釣魚台也留著
-    towns = towns.filter (x) -> x == t or (x.extra == \diaoyu and x.attach == t.code)
+    # 併進這個地級的釣魚台、藏南也留著
+    towns = towns.filter (x) -> x == t or x.attach == t.code
     villages = villages.filter (v) -> towns.some (x) -> x.code == v.tcode
   m = topojson.merge topo, topo.objects[up].geometries.filter (g) -> !g.properties.extra and towns.find (t) -> t.code == g.properties.code
   outline = if m.type == \Polygon => [m.coordinates] else m.coordinates
@@ -372,7 +372,7 @@ load-geo = ({manager, cls, topojson, level}) ->
   {national, province, towns, villages, outline, upper, lower, source}
 
 # 選用的地區 ( config 的 region ) -> 目前的 towns / villages / 外框等. 單位的節點都先建好, 關掉的藏起來 ( render ).
-# 釣魚台 ( pieces ) 不是單位: 開啟、而且要併進的單位在圖上時, 形狀併進那個單位
+# 釣魚台、藏南 ( pieces, 帶 attach ) 不是單位: 開啟、而且要併進的單位在圖上時, 形狀併進那個單位
 apply-region = (geo, r = {}) ->
   is-on = (f) -> !f.extra or !!r[f.extra]
   geo.towns = geo.all-towns.filter is-on
@@ -381,7 +381,7 @@ apply-region = (geo, r = {}) ->
   for f in geo.towns ++ geo.villages => geo.active[f.code] = true
   add = {}
   outline = geo.base-outline ++ [].concat.apply [], geo.towns.filter((.extra)).map (.polys0)
-  for p in geo.pieces => if r.diaoyu and geo.active[p.attach]
+  for p in geo.pieces => if r[p.extra] and geo.active[p.attach]
     add[][p.attach] ++= p.polys
     if p.level == \town => outline ++= p.polys
   for f in geo.all-towns ++ geo.all-villages
@@ -391,8 +391,8 @@ apply-region = (geo, r = {}) ->
     f <<< metrics(polys)
   geo.outline = outline
   geo.overflow = geo.base-overflow or outline.length > geo.base-outline.length
-  # 地圖範圍 ( bx ) 也框進開啟的釣魚台
-  ext = [].concat.apply [], geo.pieces.filter((p) -> p.level == \town and r.diaoyu and geo.active[p.attach]).map (.polys)
+  # 地圖範圍 ( bx ) 也框進開啟的釣魚台、藏南
+  ext = [].concat.apply [], geo.pieces.filter((p) -> p.level == \town and r[p.extra] and geo.active[p.attach]).map (.polys)
   geo.main = geo.base-main ++ ext
   b = [0, 0, geo.W, geo.H]
   each-point ext, (q) -> b := [b.0 <? q.0, b.1 <? q.1, b.2 >? q.0, b.3 >? q.1]
@@ -448,9 +448,9 @@ mod = ({context, t, data, manager, cls}) ->
     f.polys0 = f.polys
   feat = {}
   for f in towns ++ villages => feat[f.code] = f
-  pieces = (towns ++ villages).filter -> it.extra == \diaoyu
-  towns = towns.filter -> it.extra != \diaoyu
-  villages = villages.filter -> it.extra != \diaoyu
+  pieces = (towns ++ villages).filter -> it.attach
+  towns = towns.filter -> !it.attach
+  villages = villages.filter -> !it.attach
   geo = {
     all-towns: towns, all-villages: villages, pieces, base-outline: outline, base-overflow: overflow
     base-main: main, W, H, feat, national, single: !national and !villages.length, source
@@ -591,10 +591,11 @@ mod = ({context, t, data, manager, cls}) ->
       halo-width: type: \number, default: 2, min: 0, max: 10, step: 0.5, desc: {en: "width of the outline around names ( px )", "zh-TW": "名稱外圍描邊的粗細 ( px )"}
     # crossfilter 的單位: town = 上層; village = 上層 + 下層. 值的名稱與 twmapadv 相同
     filter-level: type: \choice, values: <[town village]>, default: \town, desc: {en: "what a click selects for other charts: town = the upper region, village = upper and lower region", "zh-TW": "點選時對其他圖表篩選的單位：town 上層，village 上層加下層"}
-    # 選用的地區, 預設不畫 ( 見 tool/map.js ). 港澳、台灣只在全國圖; 釣魚台在全國圖 ( 要開台灣 ) 與台灣圖
+    # 選用的地區, 預設不畫 ( 見 tool/map.js ). 港澳、台灣只在全國圖; 釣魚台在全國圖 ( 要開台灣 ) 與台灣圖; 藏南在全國圖與西藏圖
     region:
       hkmo: type: \boolean, default: false, desc: {en: "nation map: also draw Hong Kong and Macau, each as one province-level region", "zh-TW": "全國圖：也畫出香港、澳門，各是一個省級區塊"}
       taiwan: type: \boolean, default: false, desc: {en: "nation map: also draw Taiwan ( Taiwan, Penghu, Kinmen, Matsu, Pratas and Itu Aba, the area under ROC administration ) as one province-level region, with its counties and cities as the lower level", "zh-TW": "全國圖：也畫出臺灣 ( 臺澎金馬與東沙、太平島，中華民國實際管轄的範圍 )，是一個省級區塊，下層是縣市"}
+      zangnan: type: \boolean, default: false, desc: {en: "also draw South Tibet ( Arunachal Pradesh, under Indian administration ) as part of Tibet ( Cona, Mainling, Medog, Zayu ... ); the split between counties is approximate", "zh-TW": "也畫出藏南 ( 印度管轄的阿魯納恰爾邦 )，併入西藏 ( 錯那、米林、墨脫、察隅等縣 )；各縣之間的分界是近似的"}
       diaoyu: type: \boolean, default: false, desc: {en: "also draw the Diaoyutai Islands, as part of Yilan County ( Toucheng ). On the nation map only when Taiwan is drawn; also on the Taiwan map", "zh-TW": "也畫出釣魚臺列嶼，併入宜蘭縣 ( 頭城鎮 )。全國圖要同時畫出臺灣；臺灣圖也適用"}
     attribution: type: \boolean, default: true, desc: {en: "show the map data source ( © OpenStreetMap contributors ) at the bottom right. The data licenses ( OSM: ODbL; Taiwan: Open Government Data License ) ask for this credit wherever the map is shown; turn it off only if you credit the source elsewhere", "zh-TW": "在右下角顯示圖資來源 ( © OpenStreetMap contributors )。圖資的授權 ( OSM 為 ODbL，臺灣為政府資料開放授權條款 ) 要求顯示地圖的地方註明來源；只有在其他地方已註明時才建議關掉"}
   }
@@ -612,7 +613,7 @@ mod = ({context, t, data, manager, cls}) ->
     cartogram: desc: {en: "how regions are distorted in cartogram mode", "zh-TW": "cartogram 模式下區塊的變形"}
     bubble: desc: {en: "the circles drawn in bubble mode, and the map under them", "zh-TW": "bubble 模式下的泡泡，以及底下的地圖"}
     label: desc: {en: "region names written on the map", "zh-TW": "標在地圖上的行政區名稱"}
-    region: desc: {en: "areas not drawn by default: Hong Kong and Macau, Taiwan, the Diaoyutai Islands", "zh-TW": "預設不畫的地區：港澳、臺灣、釣魚臺列嶼"}
+    region: desc: {en: "areas not drawn by default: Hong Kong and Macau, Taiwan, the Diaoyutai Islands, South Tibet. Boundaries follow actual control; these options only change what is drawn and take no position on any territorial dispute. Publishing maps may need official approval in some countries or regions ( e.g. a map review number in mainland China ); please check the local rules before publishing", "zh-TW": "預設不畫的地區：港澳、臺灣、釣魚臺列嶼、藏南。界線依實際控制繪製，這些選項只改變畫出的範圍，不代表對任何主權爭議的立場。部分國家或地區公開發布地圖需經主管機關審核 ( 例如中國的審圖號 )，發布前請自行確認是否符合當地規定"}
   # 上層 / 下層. 全國是省 / 地級; 省圖是地級 / 縣級; 直轄市與港澳只有縣級 ( 區 ), 沒有下層
   dimension: {
     town: {type: \N, name: (if national => "province" else if geo.single => "county" else "prefecture"), priority: 1}
@@ -822,7 +823,7 @@ mod = ({context, t, data, manager, cls}) ->
   local:
     # 選用的地區 ( region ) 有變: 重算 towns / villages 等, 關掉的單位藏起來. 有變時回傳 true
     region: ->
-      r = Object.fromEntries <[hkmo taiwan diaoyu]>.map ~> [it, !!(@cfg.region or {})[it]]
+      r = Object.fromEntries <[hkmo taiwan zangnan diaoyu]>.map ~> [it, !!(@cfg.region or {})[it]]
       if JSON.stringify(r) == @geo.rkey => return false
       apply-region @geo, r
       for f in @geo.all-towns ++ @geo.all-villages => if !@geo.active[f.code]

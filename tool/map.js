@@ -19,6 +19,8 @@
 //    另有 province/71.json ( 縣市 / 鄉鎮 )
 //  - diaoyu: 釣魚台列嶼 ( pdmaptw 的頭城鎮含它, 拆出來 ). 自成一塊, properties.attach 是開啟時併進的單位
 //    ( 全國圖: 台灣 / 宜蘭縣; 台灣圖: 宜蘭縣 / 頭城鎮 )
+//  - zangnan: 藏南 ( 阿魯納恰爾邦 ). OSM 西藏各縣的範圍含它, 扣掉的部分 ( 與 IN-AR 的交集 ) 依縣各自一塊,
+//    attach 是那個縣 ( 西藏圖 ); 依地級合成的 attach 那個地級 ( 西藏圖的上層、全國圖的下層 ); 全國圖的上層 attach 西藏
 const fs = require('fs');
 const path = require('path');
 const osmtogeojson = require('osmtogeojson');
@@ -42,6 +44,7 @@ const EXCLUDE = ['4603'];
 const R = 6371.0088;
 const TW = { code: '71', iso: 'CN-TW', name: '台湾', hant: '臺灣', en: 'Taiwan', alias: ['台湾省', '台湾地区'] };
 const DIAOYU = { name: '钓鱼台列屿', hant: '釣魚臺列嶼', en: 'Diaoyutai Islands' };
+const ZANGNAN = { name: '藏南', hant: '藏南', en: 'South Tibet', extra: 'zangnan' };
 
 // 民族自治地方的簡稱: 去掉「<民族>族...自治州」, 其餘去掉省、市、縣等字尾
 const ETHNIC = '汉|蒙古|回|藏|维吾尔|苗|彝|壮|布依|朝鲜|满|侗|瑶|白|土家|哈尼|哈萨克|傣|黎|傈僳|佤|畲|高山|拉祜|水|东乡|纳西|景颇|柯尔克孜|土|达斡尔|仫佬|羌|布朗|撒拉|毛南|仡佬|锡伯|阿昌|普米|塔吉克|怒|乌孜别克|俄罗斯|鄂温克|德昂|保安|裕固|京|塔塔尔|独龙|鄂伦春|赫哲|门巴|珞巴|基诺';
@@ -338,6 +341,24 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const clipped = await mapshaper.applyCommands(`-i raw.json -clip ${src.land} remove-slivers -erase cut.json remove-slivers -o format=geojson out.json`, { 'raw.json': raw, 'cut.json': cut });
   const cgeo = Object.fromEntries(JSON.parse(clipped['out.json']).features.filter((f) => f.geometry).map((f) => [f.properties.id, rewind(f.geometry)]));
   const garea = (g) => d3.geoArea(g) * R * R;
+  // 藏南 ( 選用 ): IN-AR 的範圍. OSM 西藏的縣大多不含它, 所以依印度的區 ( admin_level 5, 不含 OSM 另有的山南市 ) 切開,
+  // 每塊歸到最近的西藏的縣 ( 內點到縣界頂點的距離 )
+  const tibet = provs.find((p) => p.iso === 'CN-XZ');
+  const districts = units.filter((u) => u.level === 5 && !src.cut.includes(u.iso) && isCut(u) && !findByName(book[tibet.code].pref, u.name));
+  const zraw = { type: 'FeatureCollection', features: districts.map((u) => ({ type: 'Feature', properties: { id: u.id }, geometry: u.geom })) };
+  const zclip = await mapshaper.applyCommands('-i raw.json -clip cut.json remove-slivers -o format=geojson out.json', { 'raw.json': zraw, 'cut.json': cut });
+  // 區沒涵蓋到的部分 ( 各自一塊 ) 也一樣歸到最近的縣
+  const zrest = await mapshaper.applyCommands('-i cut.json -erase raw.json remove-slivers -explode -o format=geojson geojson-type=FeatureCollection out.json', { 'raw.json': zraw, 'cut.json': cut });
+  const near = keep.filter((u) => u.prov === tibet.code);
+  const dist = (pt, u) => { let d = Infinity; eachCoord(u.geom, ([x, y]) => { d = Math.min(d, Math.hypot(x - pt[0], y - pt[1])); }); return d; };
+  const zparts = [...JSON.parse(zclip['out.json']).features, ...JSON.parse(zrest['out.json']).features].filter((f) => f.geometry).map((f) => {
+    const geom = rewind(f.geometry);
+    const pt = innerPoint(geom);
+    return { geom, u: near.reduce((a, b) => (dist(pt, a) <= dist(pt, b) ? a : b)) };
+  });
+  const zangnan = dissolve(zparts.map((z) => ({ type: 'Feature', properties: { code: z.u.code }, geometry: z.geom })), (p) => p.code, (code) => ({ code }))
+    .map((f) => ({ u: keep.find((u) => u.code === f.properties.code), geom: rewind(f.geometry), area: Math.round(garea(f.geometry)) }));
+  for (const z of zangnan) log.push(`zangnan: ${z.u.code} ${z.u.name} ${z.area}km²`);
   for (const u of keep) {
     const a0 = garea(u.geom);
     const g = cgeo[u.id];
@@ -402,11 +423,16 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
     (code) => ({ ...twCounty[code], extra: 'taiwan' })
   );
   const dyFeature = { type: 'Feature', properties: { ...dyProps('lower', tw.diaoyu.county), prov: 'diaoyu' }, geometry: tw.diaoyu.geom };
+  // 藏南: 縣 -> 地級 ( attach 地級 ), 全國圖上層的 attach 西藏
+  const zCounty = zangnan.map((z) => ({ type: 'Feature', properties: { ...ZANGNAN, code: `zangnan.${z.u.code}`, attach: z.u.code, pref: `zangnan.${z.u.pref}`, prov: 'zangnan', area: z.area }, geometry: z.geom }));
+  const zPref = dissolve(zCounty, (p) => p.pref, (code, ps) => ({ ...ZANGNAN, code, attach: code.slice(8), prov: 'zangnan', area: sum(ps, 'area') }));
+  const zTibet = zangnan.length ? zangnan[0].u.prov : null;
   sizes.nation = build({
-    features: [...prefFeatures, ...twFeatures, dyFeature].map((f) => ({ ...f, geometry: projectGeom(f.geometry, albers) })),
+    features: [...prefFeatures, ...twFeatures, dyFeature, ...zPref].map((f) => ({ ...f, geometry: projectGeom(f.geometry, albers) })),
     lower: 'prefecture', upper: 'province', group: (p) => p.prov,
     upperProps: (code, ps) => code === TW.code ? { ...TW, extra: 'taiwan', area: sum(ps, 'area') }
       : code === 'diaoyu' ? dyProps('upper', TW.code)
+      : code === 'zangnan' ? { ...ZANGNAN, code, attach: zTibet, area: sum(ps, 'area') }
       : { ...provInfo[code], area: sum(ps, 'area'), ...(isSar(code) ? { extra: 'hkmo' } : {}) },
     file: path.join(out, 'nation.json')
   });
@@ -415,14 +441,18 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const index = [];
   for (const p of provs) {
     const us = keep.filter((u) => u.prov === p.code);
+    const zs = zCounty.filter((f) => keep.find((u) => u.code === f.properties.attach).prov === p.code);
     let [a0, b0, a1, b1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const u of us) eachCoord(u.land, ([x, y]) => { a0 = Math.min(a0, x); a1 = Math.max(a1, x); b0 = Math.min(b0, y); b1 = Math.max(b1, y); });
     const lc = (a0 + a1) / 2, pc = (b0 + b1) / 2, d = b1 - b0;
     const proj = d3.geoConicEqualArea().rotate([-lc, 0]).center([0, pc]).parallels([b0 + d / 6, b1 - d / 6]).scale(1000).translate([0, 0]);
     sizes[p.code] = build({
-      features: us.map((u) => ({ type: 'Feature', properties: props(u), geometry: projectGeom(u.land, proj) })),
+      features: [
+        ...us.map((u) => ({ type: 'Feature', properties: props(u), geometry: u.land })),
+        ...zs.map((f) => ({ ...f, properties: { ...f.properties, prov: p.code } }))
+      ].map((f) => ({ ...f, geometry: projectGeom(f.geometry, proj) })),
       lower: 'county', upper: 'prefecture', group: (q) => q.pref,
-      upperProps: (code, ps) => ({ ...prefInfo[code], area: sum(ps, 'area') }),
+      upperProps: (code, ps) => /^zangnan\./.test(code) ? { ...ZANGNAN, code, attach: code.slice(8), area: sum(ps, 'area') } : { ...prefInfo[code], area: sum(ps, 'area') },
       file: path.join(out, 'province', `${p.code}.json`)
     });
     index.push({ ...provInfo[p.code], ...(MUNICIPALITIES.includes(p.code) ? { municipality: true } : {}), ...(p.sar ? { sar: true } : {}) });
