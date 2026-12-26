@@ -438,7 +438,11 @@ mod = ({context, t, data, manager, cls}) ->
     y1 := y1 >? q.1
   overflow = main.length < outline.length
   k = 1000 / ((x1 - x0) or 1)
+  # topojson 補成 4 點的小環, 收尾的點跟第一點是同一個陣列: 每個點只換算一次, 不然會被移兩次而飛出去
+  done = new Set!
   for f in towns ++ villages ++ [{polys: outline}] => each-point f.polys, (q) ->
+    if done.has q => return
+    done.add q
     q.0 = (q.0 - x0) * k
     q.1 = (q.1 - y0) * k
   W = 1000
