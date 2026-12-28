@@ -1,5 +1,10 @@
 # Change Logs
 
+## v0.0.3
+
+ - `palette` declares `inactive` rules for the editor: when regions are colored by value ( `color-by` value, or auto with a value field ) and not drawn as pies, the palette has no effect and the editor points to `heat.sequential` / `heat.diverging` instead
+
+
 ## v0.0.2
 
  - fix bug: rings that topojson pads to 4 points end with the same point object as they start, which was rescaled twice and flew off - long stray edges on some regions ( e.g. the nation map with prefectures ). snapshots updated

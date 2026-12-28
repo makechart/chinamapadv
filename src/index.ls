@@ -248,6 +248,29 @@ palettes =
   sequential: {name: "orange", colors: <[#fff5eb #fdd0a2 #fd8d3c #d94801 #7f2704]>}
   diverging: {name: "rdbu", colors: <[#2166ac #67a9cf #f7f7f7 #ef8a62 #b2182b]>}
 
+# 給編輯器看的: 什麼情況下頂層 palette 沒有作用, 該改用哪一項 ( 宣告式, 編輯器自己判斷, 不用跑圖 )
+# 跟 local.color-by / local.is-pie 對應: 區塊依數值上色而且不是圓餅時, 顏色由 heat 的色票決定
+#  - 依數值: color-by 是 value; cat 但沒綁分類; auto 且有綁數值或沒綁分類
+#  - 圓餅: 泡泡模式、pie 不是 none、比例至少兩個欄位
+#  not 寫成陣列: 裡面每一組都不成立才算成立
+pal-inactive = do ->
+  pie = {cfg: {mode: \bubble, 'bubble.pie': <[side desc]>}, bind: {parts: 2}}
+  by-value =
+    * cfg: {'color-by': \value}
+    * cfg: {'color-by': \cat}, not: [{bind: \cat}]
+    * cfg: {'color-by': \auto}, bind: \value
+    * cfg: {'color-by': \auto}, not: [{bind: \cat}]
+  rs = []
+  for hm in <[diverging sequential]>
+    reason =
+      en: "regions are colored by value, so their colors come from heat / #hm; this palette is only used for categories and pie slices"
+      "zh-TW": "以數值上色時，區塊顏色改由 heat 的 #hm 色票決定；這組色盤只用在分類和圓餅"
+    for b in by-value
+      w = {} <<< b <<< {cfg: ({} <<< b.cfg), not: (b.not or []) ++ [pie]}
+      if hm == \diverging => w.cfg['heat.mode'] = \diverging
+      rs.push {when: w, use: "heat.#hm", reason}
+  rs
+
 
 # 下層的列寫這些字 ( 或空白 ) 就代表整個上層
 town-words = <[total all 全區 全区 全部 總計 总计 合計 合计 小計 小计 全省 全市 全國 全国]>
@@ -511,6 +534,7 @@ mod = ({context, t, data, manager, cls}) ->
     preset: \default
     tip: \tip
   }) <<< {
+    palette: {} <<< chart.utils.config.preset.default.palette <<< {inactive: pal-inactive}
     # 地圖 / 變形地圖 ( cartogram, 面積依「大小」) / 泡泡 ( dorling )
     mode: type: \choice, values: <[map cartogram bubble]>, default: \map, desc: {en: "map: regions as they are; cartogram: regions resized by size; bubble: a circle per region sized by size", "zh-TW": "map：原本的地圖；cartogram：依「大小」變形各區的面積；bubble：每區一個依「大小」縮放的泡泡"}
     # 顏色依什麼: auto = 有「數值」用數值, 否則用分類
