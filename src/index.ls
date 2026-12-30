@@ -326,7 +326,8 @@ find-province = (index, k) ->
 #  - nation ( 預設 ): 省 > 地級, map/nation.json. 不含港澳
 #  - province/<省>: 地級 > 縣級, map/province/<代碼>.json. 直轄市與港澳只有一層 ( 區 )
 #  - province/<省>/<地級>: 只有這個地級與它的縣級
-# 選用的地區 ( 港澳、台灣、釣魚台、藏南, 見 tool/map.js ) 帶 extra; 釣魚台、藏南另帶 attach ( 開啟時併進的單位 ), 由 mod 處理.
+# 選用的地區 ( 港澳、台灣、釣魚台、藏南、南海諸島, 見 tool/map.js ) 帶 extra; 釣魚台、藏南與全國圖上層的南海諸島另帶 attach
+# ( 開啟時併進的單位 ), 由 mod 處理.
 # 外框 ( 決定地圖範圍 ) 只含非選用的
 # 回傳 towns / villages ( {code, level, town, village, names, vnames, polys, tcode} ), 上層合併成的外框,
 # 與資料的名稱 / 代碼 -> 單位的 upper(s) / lower(上層, s). town / village 是顯示的名稱, 依 label.script 換 ( set-script )
@@ -414,8 +415,12 @@ apply-region = (geo, r = {}) ->
     f <<< metrics(polys)
   geo.outline = outline
   geo.overflow = geo.base-overflow or outline.length > geo.base-outline.length
-  # 地圖範圍 ( bx ) 也框進開啟的釣魚台、藏南
+  # 含南海諸島的單位 ( 海南省圖的三沙, 全國圖併進三沙的海南 ): 畫的時候小到看不見的島畫成點
+  for f in geo.all-towns ++ geo.all-villages => f.dots = f.extra == \nanhai
+  for p in geo.pieces => if p.extra == \nanhai and r.nanhai and geo.active[p.attach] => geo.feat[p.attach].dots = true
+  # 地圖範圍 ( bx ) 也框進開啟的釣魚台、藏南、南海諸島 ( 海南省圖裡三沙是一般的地級 )
   ext = [].concat.apply [], geo.pieces.filter((p) -> p.level == \town and r[p.extra] and geo.active[p.attach]).map (.polys)
+  ext ++= [].concat.apply [], geo.towns.filter((.extra == \nanhai)).map (.polys0)
   geo.main = geo.base-main ++ ext
   b = [0, 0, geo.W, geo.H]
   each-point ext, (q) -> b := [b.0 <? q.0, b.1 <? q.1, b.2 >? q.0, b.3 >? q.1]
@@ -619,11 +624,13 @@ mod = ({context, t, data, manager, cls}) ->
       halo-width: type: \number, default: 2, min: 0, max: 10, step: 0.5, desc: {en: "width of the outline around names ( px )", "zh-TW": "名稱外圍描邊的粗細 ( px )"}
     # crossfilter 的單位: town = 上層; village = 上層 + 下層. 值的名稱與 twmapadv 相同
     filter-level: type: \choice, values: <[town village]>, default: \town, desc: {en: "what a click selects for other charts: town = the upper region, village = upper and lower region", "zh-TW": "點選時對其他圖表篩選的單位：town 上層，village 上層加下層"}
-    # 選用的地區, 預設不畫 ( 見 tool/map.js ). 港澳、台灣只在全國圖; 釣魚台在全國圖 ( 要開台灣 ) 與台灣圖; 藏南在全國圖與西藏圖
+    # 選用的地區, 預設不畫 ( 見 tool/map.js ). 港澳、台灣只在全國圖; 釣魚台在全國圖 ( 要開台灣 ) 與台灣圖; 藏南在全國圖與西藏圖;
+    # 南海諸島在全國圖與海南省圖
     region:
       hkmo: type: \boolean, default: false, desc: {en: "nation map: also draw Hong Kong and Macau, each as one province-level region", "zh-TW": "全國圖：也畫出香港、澳門，各是一個省級區塊"}
       taiwan: type: \boolean, default: false, desc: {en: "nation map: also draw Taiwan ( Taiwan, Penghu, Kinmen, Matsu, Pratas and Itu Aba, the area under ROC administration ) as one province-level region, with its counties and cities as the lower level", "zh-TW": "全國圖：也畫出臺灣 ( 臺澎金馬與東沙、太平島，中華民國實際管轄的範圍 )，是一個省級區塊，下層是縣市"}
       zangnan: type: \boolean, default: false, desc: {en: "also draw South Tibet ( Arunachal Pradesh, under Indian administration ) as part of Tibet ( Cona, Mainling, Medog, Zayu ... ); the split between counties is approximate", "zh-TW": "也畫出藏南 ( 印度管轄的阿魯納恰爾邦 )，併入西藏 ( 錯那、米林、墨脫、察隅等縣 )；各縣之間的分界是近似的"}
+      nanhai: type: \boolean, default: false, desc: {en: "also draw the South China Sea islands under PRC control ( Sansha: the Paracel Islands, and Fiery Cross, Subi and Mischief Reefs in the Spratlys ), as part of Hainan, on the nation and Hainan maps. The map extends south to include them; at the nation scale they show as dots. No nine-dash line", "zh-TW": "也畫出中國實際控制的南海島礁 ( 三沙市：西沙群島，南沙的永暑礁、渚碧礁、美濟礁 )，屬海南省，全國圖與海南省圖適用。地圖範圍會往南延伸框進它們，全國圖的比例下是小點。不畫九段線"}
       diaoyu: type: \boolean, default: false, desc: {en: "also draw the Diaoyutai Islands, as part of Yilan County ( Toucheng ). On the nation map only when Taiwan is drawn; also on the Taiwan map", "zh-TW": "也畫出釣魚臺列嶼，併入宜蘭縣 ( 頭城鎮 )。全國圖要同時畫出臺灣；臺灣圖也適用"}
     attribution: type: \boolean, default: true, desc: {en: "show the map data source ( © OpenStreetMap contributors ) at the bottom right. The data licenses ( OSM: ODbL; Taiwan: Open Government Data License ) ask for this credit wherever the map is shown; turn it off only if you credit the source elsewhere", "zh-TW": "在右下角顯示圖資來源 ( © OpenStreetMap contributors )。圖資的授權 ( OSM 為 ODbL，臺灣為政府資料開放授權條款 ) 要求顯示地圖的地方註明來源；只有在其他地方已註明時才建議關掉"}
   }
@@ -852,7 +859,7 @@ mod = ({context, t, data, manager, cls}) ->
   local:
     # 選用的地區 ( region ) 有變: 重算 towns / villages 等, 關掉的單位藏起來. 有變時回傳 true
     region: ->
-      r = Object.fromEntries <[hkmo taiwan zangnan diaoyu]>.map ~> [it, !!(@cfg.region or {})[it]]
+      r = Object.fromEntries <[hkmo taiwan zangnan diaoyu nanhai]>.map ~> [it, !!(@cfg.region or {})[it]]
       if JSON.stringify(r) == @geo.rkey => return false
       apply-region @geo, r
       for f in @geo.all-towns ++ @geo.all-villages => if !@geo.active[f.code]
@@ -1201,6 +1208,21 @@ mod = ({context, t, data, manager, cls}) ->
           "stroke-linejoin": cfg.border.linejoin
           opacity: op
         }
+        # 南海諸島: 畫面上不到 8px 的島加上同色的粗描邊, 小到看不見的也成為一個點. 用到才建這個 path
+        dots = if f.dots and fill => polys.filter (p) ->
+          b = [Infinity, Infinity, -Infinity, -Infinity]
+          for q in (p.0 or []) => [x, y] = v.pt(q.0, q.1, 0); b = [b.0 <? x, b.1 <? y, b.2 >? x, b.3 >? y]
+          (b.2 - b.0) < 8 and (b.3 - b.1) < 8
+        else []
+        if dots.length and !n.dot =>
+          n.dot = mk n.g, \path, \dot
+          n.dot.__data__ = n.g.__data__
+        if n.dot =>
+          n.dot.style.display = if dots.length => '' else \none
+          # 沒有數值的點描深一點, 淺灰在白底上幾乎看不到
+          rim = if c => fill else fill.map (x) -> x * 0.7
+          if dots.length => for k, val of {d: rings(dots), fill: rgb-str(fill), stroke: rgb-str(rim), "stroke-width": 3, "stroke-linejoin": \round, opacity: op}
+            n.dot.setAttribute k, val
 
       # 鄉鎮界 ( 有村里展開時, 疊在上面 )
       for t in @geo.towns

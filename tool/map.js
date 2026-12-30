@@ -12,7 +12,7 @@
 //  - 直轄市: 地級就是整個市 ( 代碼 <省>00 )
 //  - 省直轄的縣級單位 ( 仙桃、石河子等 ): 地級就是它自己 ( 代碼同縣, 6 碼 )
 //  - 不設區的地級市 ( 東莞、中山、嘉峪關、儋州 ): 縣級就是它自己 ( 代碼 <地級>00 )
-// OSM 中國的行政界含海域, 用 OSM 的陸地 ( tool/fetch.js ) 裁掉. 三沙 ( 南海諸島 ) 見 EXCLUDE.
+// OSM 中國的行政界含海域, 用 OSM 的陸地 ( tool/fetch.js ) 裁掉.
 // 選用的地區 ( 圖表的 region 設定, 預設不畫 ), properties.extra 標明:
 //  - hkmo: 港澳. 全國圖裡的省 ( 地級是整個特區, 同直轄市 ); 另有各自的檔 ( province/81.json, 82.json )
 //  - taiwan: 台灣 ( 台澎金馬與東沙、太平島 ). 形狀用 pdmaptw ( 內政部 ), 英文名取自 OSM. 全國圖裡的省, 地級是縣市;
@@ -21,6 +21,9 @@
 //    ( 全國圖: 台灣 / 宜蘭縣; 台灣圖: 宜蘭縣 / 頭城鎮 )
 //  - zangnan: 藏南 ( 阿魯納恰爾邦 ). OSM 西藏各縣的範圍含它, 扣掉的部分 ( 與 IN-AR 的交集 ) 依縣各自一塊,
 //    attach 是那個縣 ( 西藏圖 ); 依地級合成的 attach 那個地級 ( 西藏圖的上層、全國圖的下層 ); 全國圖的上層 attach 西藏
+//  - nanhai: 南海諸島 ( 三沙市 4603: 西沙區、南沙區 ). OSM 的範圍只含實際控制的島礁 ( 西沙群島, 南沙的永暑、渚碧、美濟 ),
+//    裁掉海域後只剩島. 海南省圖裡是一般的地級 / 縣級 ( 帶 extra ); 全國圖的下層是三沙市 ( prov 仍是海南 ),
+//    上層另成一塊 nanhai, attach 海南 ( 開啟時併進海南的形狀 ). 兩張圖的投影與比例都只依其他單位, 海南本身不變
 const fs = require('fs');
 const path = require('path');
 const osmtogeojson = require('osmtogeojson');
@@ -39,8 +42,9 @@ const MIN_AREA = 0.05;
 const QUANT = 1e5;
 const MUNICIPALITIES = ['11', '12', '31', '50'];
 const SAR = { 'CN-HK': { code: '81', name: '香港特别行政区', hant: '香港特別行政區' }, 'CN-MO': { code: '82', name: '澳门特别行政区', hant: '澳門特別行政區' } };
-// 不放進全國與各省圖的地級: 三沙 ( 南海諸島 )
-const EXCLUDE = ['4603'];
+// 選用的地級: 三沙 ( 南海諸島 )
+const NANHAI = '4603';
+const NANHAI_P = { name: '南海诸岛', hant: '南海諸島', en: 'South China Sea Islands', extra: 'nanhai' };
 const R = 6371.0088;
 const TW = { code: '71', iso: 'CN-TW', name: '台湾', hant: '臺灣', en: 'Taiwan', alias: ['台湾省', '台湾地区'] };
 const DIAOYU = { name: '钓鱼台列屿', hant: '釣魚臺列嶼', en: 'Diaoyutai Islands' };
@@ -156,9 +160,10 @@ const findByName = (dict, name) => {
 };
 
 // ---------------------------------------------------------------- 地圖檔
+// 範圍不含南海諸島 ( 選用, 離主體很遠 ): 其他單位的座標才不會因為開放這個選項而改變
 const scale1000 = (fc) => {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const f of fc.features) eachCoord(f.geometry, ([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
+  for (const f of fc.features) if (f.properties.extra !== 'nanhai') eachCoord(f.geometry, ([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
   const k = 1000 / (x1 - x0);
   for (const f of fc.features) eachCoord(f.geometry, (c) => { c[0] = (c[0] - x0) * k; c[1] = (c[1] - y0) * k; });
 };
@@ -169,7 +174,12 @@ const build = ({ features, lower, upper, group, upperProps, file }) => {
   let topo = topology({ [lower]: fc });
   topo = presimplify(topo);
   topo = simplify(topo, MIN_AREA);
-  topo = filter(topo, filterAttachedWeight(topo, MIN_AREA * 4));
+  // 南海諸島 ( 選用 ) 的島都很小, 全國圖的比例下會被濾掉: 它們的環一律留著 ( 畫出來是小點, 位置是對的 )
+  const nanhaiArcs = new Set();
+  const arcsOf = (a) => (Array.isArray(a) ? a.forEach(arcsOf) : nanhaiArcs.add(a < 0 ? ~a : a));
+  for (const g of topo.objects[lower].geometries) if (g.properties.extra === 'nanhai') arcsOf(g.arcs);
+  const small = filterAttachedWeight(topo, MIN_AREA * 4);
+  topo = filter(topo, (ring, interior) => ring.some((a) => nanhaiArcs.has(a < 0 ? ~a : a)) || small(ring, interior));
   topo = quantize(topo, QUANT);
   const geoms = topo.objects[lower].geometries;
   // 簡化後消失的單位: 選用的 ( 全國圖上的釣魚台 ) 拿掉, 其他的不行
@@ -309,6 +319,8 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
     const b = book[u.prov] || { county: {} };
     const inPref = u.parent ? Object.fromEntries(Object.entries(b.county).filter(([, v]) => v.pref === u.parent.code)) : {};
     u.code = findByName(inPref, u.name) || (/^\d{6}$/.test(u.ref) && b.county[u.ref] ? u.ref : null) || findByName(b.county, u.name);
+    // 三沙的區 ( 2020 設 ) 不在代碼表裡, 用 OSM 的代碼 ( 460302 西沙區、460303 南沙區 )
+    if (!u.code && u.parent && u.parent.code === NANHAI && /^\d{6}$/.test(u.ref)) u.code = u.ref;
     if (!u.code) { log.push(`county without code: ${u.prov} ${u.parent ? u.parent.name : '-'} ${u.name}`); u.code = `x${u.id.replace(/\D/g, '')}`; }
   }
   // 沒有縣的地級 ( 不設區的市 ) 自己當縣
@@ -329,8 +341,8 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const coded = leaves.filter((u) => !/^x/.test(u.code));
   const overlap = leaves.filter((u) => /^x/.test(u.code) && coded.some((c) => c.prov === u.prov && contains(c, u.pt)));
   for (const u of overlap) log.push(`overlapping, dropped: ${u.prov} ${u.name}`);
-  const keep = leaves.filter((u) => !EXCLUDE.includes(u.pref) && !overlap.includes(u));
-  const excluded = leaves.length - keep.length;
+  const keep = leaves.filter((u) => !overlap.includes(u));
+  for (const u of keep) if (u.pref === NANHAI) u.extra = 'nanhai';
   const dup = {};
   for (const u of keep) (dup[u.code] = dup[u.code] || []).push(u);
   for (const [c, us] of Object.entries(dup)) if (us.length > 1) log.push(`duplicated code ${c}: ${us.map((u) => u.name).join(' / ')}`);
@@ -382,7 +394,7 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const withShort = (n) => ({ ...n, ...(shortName(n.name) !== n.name ? { short: shortName(n.name) } : {}) });
   const props = (u) => {
     const c = (book[u.prov] || { county: {} }).county[u.code];
-    return { code: u.code, ...withShort(nm(u, c && c.name)), pref: u.pref, prov: u.prov, area: u.area };
+    return { code: u.code, ...withShort(nm(u, c && c.name)), pref: u.pref, prov: u.prov, area: u.area, ...(u.extra ? { extra: u.extra } : {}) };
   };
   // 地級: 直轄市與港澳是整個省, 有 OSM 地級的用它, 只在代碼表裡的用代碼表的名稱, 省直轄的是縣自己
   const prefInfo = {};
@@ -415,7 +427,7 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const prefFeatures = dissolve(
     keep.map((u) => ({ type: 'Feature', properties: props(u), geometry: u.land })),
     (p) => p.pref,
-    (code, ps) => ({ ...prefInfo[code], area: sum(ps, 'area'), ...(isSar(ps[0].prov) ? { extra: 'hkmo' } : {}) })
+    (code, ps) => ({ ...prefInfo[code], area: sum(ps, 'area'), ...(isSar(ps[0].prov) ? { extra: 'hkmo' } : code === NANHAI ? { extra: 'nanhai' } : {}) })
   );
   const twFeatures = dissolve(
     tw.towns.map((u) => ({ type: 'Feature', properties: twProps(u), geometry: u.geom })),
@@ -429,8 +441,9 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const zTibet = zangnan.length ? zangnan[0].u.prov : null;
   sizes.nation = build({
     features: [...prefFeatures, ...twFeatures, dyFeature, ...zPref].map((f) => ({ ...f, geometry: projectGeom(f.geometry, albers) })),
-    lower: 'prefecture', upper: 'province', group: (p) => p.prov,
+    lower: 'prefecture', upper: 'province', group: (p) => (p.extra === 'nanhai' ? 'nanhai' : p.prov),
     upperProps: (code, ps) => code === TW.code ? { ...TW, extra: 'taiwan', area: sum(ps, 'area') }
+      : code === 'nanhai' ? { ...NANHAI_P, code, attach: ps[0].prov, area: sum(ps, 'area') }
       : code === 'diaoyu' ? dyProps('upper', TW.code)
       : code === 'zangnan' ? { ...ZANGNAN, code, attach: zTibet, area: sum(ps, 'area') }
       : { ...provInfo[code], area: sum(ps, 'area'), ...(isSar(code) ? { extra: 'hkmo' } : {}) },
@@ -443,7 +456,7 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
     const us = keep.filter((u) => u.prov === p.code);
     const zs = zCounty.filter((f) => keep.find((u) => u.code === f.properties.attach).prov === p.code);
     let [a0, b0, a1, b1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const u of us) eachCoord(u.land, ([x, y]) => { a0 = Math.min(a0, x); a1 = Math.max(a1, x); b0 = Math.min(b0, y); b1 = Math.max(b1, y); });
+    for (const u of us) if (!u.extra) eachCoord(u.land, ([x, y]) => { a0 = Math.min(a0, x); a1 = Math.max(a1, x); b0 = Math.min(b0, y); b1 = Math.max(b1, y); });
     const lc = (a0 + a1) / 2, pc = (b0 + b1) / 2, d = b1 - b0;
     const proj = d3.geoConicEqualArea().rotate([-lc, 0]).center([0, pc]).parallels([b0 + d / 6, b1 - d / 6]).scale(1000).translate([0, 0]);
     sizes[p.code] = build({
@@ -452,7 +465,8 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
         ...zs.map((f) => ({ ...f, properties: { ...f.properties, prov: p.code } }))
       ].map((f) => ({ ...f, geometry: projectGeom(f.geometry, proj) })),
       lower: 'county', upper: 'prefecture', group: (q) => q.pref,
-      upperProps: (code, ps) => /^zangnan\./.test(code) ? { ...ZANGNAN, code, attach: code.slice(8), area: sum(ps, 'area') } : { ...prefInfo[code], area: sum(ps, 'area') },
+      upperProps: (code, ps) => /^zangnan\./.test(code) ? { ...ZANGNAN, code, attach: code.slice(8), area: sum(ps, 'area') }
+        : { ...prefInfo[code], area: sum(ps, 'area'), ...(code === NANHAI ? { extra: 'nanhai' } : {}) },
       file: path.join(out, 'province', `${p.code}.json`)
     });
     index.push({ ...provInfo[p.code], ...(MUNICIPALITIES.includes(p.code) ? { municipality: true } : {}), ...(p.sar ? { sar: true } : {}) });
@@ -483,5 +497,5 @@ const sum = (a, k) => a.reduce((s, p) => s + (p[k] || 0), 0);
   const total = Object.values(sizes).reduce((a, b) => a + b, 0);
   const top = Object.entries(sizes).filter(([k]) => k !== 'nation').sort((a, b) => b[1] - a[1]).slice(0, 3);
   for (const l of log) console.log(l);
-  console.log(`${keep.length} counties ( ${excluded} excluded, ${cutN} cut ), ${Object.keys(prefInfo).length} prefectures; nation ${kb(sizes.nation)}; ${index.length} provinces, largest ${top.map(([k, v]) => `${k} ${kb(v)}`).join(', ')}; total ${kb(total)}`);
+  console.log(`${keep.length} counties ( ${cutN} cut ), ${Object.keys(prefInfo).length} prefectures; nation ${kb(sizes.nation)}; ${index.length} provinces, largest ${top.map(([k, v]) => `${k} ${kb(v)}`).join(', ')}; total ${kb(total)}`);
 })().catch((e) => { console.error(e); process.exit(1); });

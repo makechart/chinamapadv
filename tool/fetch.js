@@ -30,7 +30,8 @@ const CUT = ['IN-AR'];
 // 台灣 ( 形狀用 pdmaptw ): 只抓縣市、鄉鎮的名稱 ( 英文名 ) 與中心點
 const NAMES = ['TW-names'];
 const LAND = 'https://osmdata.openstreetmap.de/download/simplified-land-polygons-complete-3857.zip';
-const BBOX = '73,15,136,54';
+// 南到北緯 3 度: 南海諸島 ( 三沙, 選用 )
+const BBOX = '73,3,136,54';
 
 const sleep = (s) => new Promise((res) => setTimeout(res, s * 1000));
 

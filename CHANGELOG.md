@@ -1,5 +1,10 @@
 # Change Logs
 
+## v0.0.5
+
+ - new `region.nanhai` ( default off ): the South China Sea islands under PRC control ( Sansha: the Paracel Islands, and Fiery Cross, Subi and Mischief Reefs in the Spratlys, 13 islands ) as part of Hainan, on the nation map ( merged into Hainan; Sansha as a prefecture when expanded ) and the Hainan map ( prefecture Sansha, districts Xisha / Nansha, codes 460302 / 460303 ). The map extends south to include them. Islands smaller than 8px on screen get a thick outline in their own color, so they show as dots ( no-data ones with a darker rim ). No nine-dash line, no inset
+ - map files rebuilt: land polygons now reach 3°N; other regions only have rings starting at other points and slightly different quantization ( within 0.03px on screen )
+
 ## v0.0.4
 
  - the color bar's cell widens to fit its labels, so long ones ( a value with its unit, e.g. `9.03k人/km²` ) are no longer cut off on the right

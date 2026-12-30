@@ -115,10 +115,11 @@ mctest.suite do
         {"4401": 1, "4403": 2, "2224": 3, "5226": 4, "429004": 5}
 
     * name: "nation:no-attribution", config: {attribution: false}, data: \nation
-    # ---- 選用的地區 ( region ): 港澳、台灣、釣魚台
+    # ---- 選用的地區 ( region ): 港澳、台灣、釣魚台、南海諸島
     * name: "nation:taiwan", config: {region: {taiwan: true}}, data: \nation, steps: [matched(390)]
     * name: "nation:hkmo-taiwan", config: {region: {hkmo: true, taiwan: true, diaoyu: true}, village: {mode: \all}}, data: \nation
     * name: "nation:zangnan", config: {region: {zangnan: true}}, data: \nation
+    * name: "nation:nanhai", config: {region: {nanhai: true}}, data: \nation
     * name: "nation:taiwan-click", config: {region: {taiwan: true}}, data: \nation, steps: [click('71')]
     # 沒開的地區對不到資料
     * name: "nation:taiwan-off"
@@ -138,6 +139,7 @@ mctest.suite do
     * name: "province:XJ", block: {level: 'province/CN-XJ'}, config: {heat: {scale: \log}}, data: \XJ
     * name: "province:SC-bubble", block: {level: 'province/sichuan'}, config: {mode: \bubble, village: {mode: \all}}, data: \SC
     * name: "province:HI", block: {level: 'province/海南省'}, data: \HI
+    * name: "province:HI-nanhai", block: {level: 'province/海南省'}, config: {region: {nanhai: true}, village: {mode: \all}}, data: \HI
     * name: "province:click", block: {level: 'province/44'}, data: \GD, steps: [click('4403')]
     # 只有一個地級
     * name: "province:prefecture", block: {level: 'province/44/广州'}, config: {village: {mode: \all}}, data: \GD
