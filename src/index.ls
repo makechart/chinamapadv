@@ -825,6 +825,7 @@ mod = ({context, t, data, manager, cls}) ->
     @tip.toggle(if @cfg.{}tip.enabled? => @cfg.tip.enabled else true)
     @legend.config @cfg.legend
     @local.prepare!
+    @local.scale-width!
     @legend.update false
     @layout.update false
     @box = @layout.get-box \view
@@ -1603,6 +1604,47 @@ mod = ({context, t, data, manager, cls}) ->
       @_bubble.map
 
     # 數值的色條 ( 連續 / 分級; 雙極時標出中點 )
+    # 色條右側 ( 直的 ) 要放得下刻度字 ( 例如 2.08MUSD ): 先量最寬的那個, 撐開 scale 格子. 橫的 ( bottom ) 不用
+    scale-width: ->
+      n = @layout.get-node(\scale).querySelector('div')
+      if !n => return
+      n.style.width = ''
+      if !@show-scale or @cfg.legend.position == \bottom => return
+      texts = @local.scale-texts!
+      if !texts.length => return
+      g = @g.scale
+      g.textContent = ''
+      w = Math.max.apply null, texts.map (txt) ->
+        t = mk g, \text
+        t.textContent = txt
+        t.setAttribute \font-size, '0.75em'
+        t.getComputedTextLength!
+      g.textContent = ''
+      # 色條 10px + 間距 4px + 字 + 留白
+      em = parseFloat(getComputedStyle(n).fontSize) or 16
+      if 10 + 4 + w + 8 > 4.5 * em => n.style.width = "#{Math.ceil(10 + 4 + w + 8)}px"
+
+    # 色條用哪一層的色階 ( 見 draw-scale )
+    scale-of: ->
+      units = @local.units!
+      vonly = units.length and units.every(-> it.level == \village)
+      lv = if @cfg.village.domain != \shared and (vonly or @local.focus!) => @geo.villages.0
+      else @geo.towns.0
+      @dom-of(lv).scale
+
+    # 色條的刻度字 ( 最小、中間、最大 )
+    scale-texts: ->
+      s = @local.scale-of!
+      if !s => return []
+      f = format.from(@cfg.legend.format or '.3s')
+      unit = (@binding.value or {}).unit or ''
+      val = (t) ->
+        x = if !s.div => s.tlo + (s.thi - s.tlo) * t
+        else if t < 0.5 => s.tlo + (s.tc - s.tlo) * t * 2
+        else s.tc + (s.thi - s.tc) * (t - 0.5) * 2
+        s.inv x
+      [0 0.5 1].map (t) -> "#{f val(t)}#{if t == 1 => unit else ''}"
+
     draw-scale: ->
       g = @g.scale
       g.textContent = ''
